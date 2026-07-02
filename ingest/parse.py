@@ -2,11 +2,12 @@
 copyright boilerplate BEFORE chunking to prevent vector poisoning.
 
 Strategy:
-  1. Extract per-page text blocks with PyMuPDF (preserves reading order).
-  2. Detect headers/footers by frequency: lines appearing in the top/bottom band
+  1. find_tables() pass: detect tables with PyMuPDF, emit each as an atomic Document.
+  2. Extract per-page text blocks (excluding table bboxes to avoid duplication).
+  3. Detect headers/footers by frequency: lines appearing in the top/bottom band
      on > HEADER_FREQ of pages are boilerplate -> drop.
-  3. Regex-strip page numbers, copyright lines, and known junk.
-  4. Return one LlamaIndex Document per PDF with page-mapped metadata.
+  4. Regex-strip page numbers, copyright lines, and known junk.
+  5. Return one prose Document per PDF plus N table Documents (one per table).
 """
 from __future__ import annotations
 import re
@@ -50,13 +51,96 @@ def _is_junk(line: str) -> bool:
     return any(p.search(line) for p in JUNK_PATTERNS)
 
 
+def _table_to_markdown(tab) -> str:
+    """Render a PyMuPDF TableFinder table as a Markdown table string."""
+    rows = tab.extract()
+    if not rows:
+        return ""
+    # Coerce every cell to a string and strip None/whitespace.
+    def cell(v) -> str:
+        return re.sub(r"\s+", " ", str(v).strip()) if v is not None else ""
+
+    str_rows = [[cell(c) for c in row] for row in rows]
+    header, *body = str_rows
+    sep = ["---"] * len(header)
+    lines = [
+        "| " + " | ".join(header) + " |",
+        "| " + " | ".join(sep) + " |",
+    ]
+    for row in body:
+        # Pad short rows so column counts align.
+        row = row + [""] * (len(header) - len(row))
+        lines.append("| " + " | ".join(row[:len(header)]) + " |")
+    return "\n".join(lines)
+
+
+def find_tables(path: Path, source_name: str) -> list[Document]:
+    """Detect all tables in a PDF and return each as an atomic Document.
+
+    Each returned Document carries is_table=True so the caller can route it
+    to a node parser that keeps it as a single chunk.
+    """
+    doc = fitz.open(path)
+    table_docs: list[Document] = []
+    for page_num, page in enumerate(doc, start=1):
+        try:
+            tabs = page.find_tables()
+        except Exception:
+            continue
+        for i, tab in enumerate(tabs):
+            md = _table_to_markdown(tab)
+            if not md.strip():
+                continue
+            table_docs.append(Document(
+                text=md,
+                metadata={
+                    "source": source_name,
+                    "page": page_num,
+                    "table_index": i,
+                    "is_table": True,
+                },
+            ))
+    doc.close()
+    return table_docs
+
+
+def _table_bboxes_for_page(page) -> list:
+    """Return fitz.Rect bboxes of all tables on a page (empty list on failure)."""
+    try:
+        return [tab.bbox for tab in page.find_tables()]
+    except Exception:
+        return []
+
+
+def _block_overlaps_any(block_rect, bboxes: list) -> bool:
+    r = fitz.Rect(block_rect)
+    return any(r.intersects(fitz.Rect(b)) for b in bboxes)
+
+
 def parse_pdf(path: Path) -> Document | None:
-    """Return a sanitized LlamaIndex Document, or None if the PDF yields no text."""
+    """Return a sanitized prose LlamaIndex Document, or None if no text is found.
+
+    Table regions are excluded from this Document; call find_tables() separately
+    to get table Documents that should each be kept as a single chunk.
+    """
     doc = fitz.open(path)
     page_lines: list[list[str]] = []
     for page in doc:
-        text = page.get_text("text")
-        page_lines.append([ln for ln in text.splitlines()])
+        table_bboxes = _table_bboxes_for_page(page)
+        if table_bboxes:
+            # Use block-level extraction so we can drop blocks that fall inside tables.
+            blocks = page.get_text("blocks")  # (x0,y0,x1,y1, text, block_no, block_type)
+            lines = []
+            for blk in blocks:
+                if blk[6] != 0:  # skip image blocks
+                    continue
+                if _block_overlaps_any(blk[:4], table_bboxes):
+                    continue
+                lines.extend(blk[4].splitlines())
+        else:
+            text = page.get_text("text")
+            lines = text.splitlines()
+        page_lines.append(lines)
 
     n_pages = len(page_lines)
     band_counts = _band_lines(page_lines)
@@ -91,11 +175,14 @@ def parse_dir(raw_dir: Path) -> list[Document]:
     docs = []
     for pdf in sorted(raw_dir.glob("*.pdf")):
         d = parse_pdf(pdf)
+        table_docs = find_tables(pdf, pdf.name)
         if d:
             docs.append(d)
-            print(f"  parsed {pdf.name}: {len(d.text):,} chars, {d.metadata['n_pages']} pages")
+            print(f"  parsed {pdf.name}: {len(d.text):,} chars, "
+                  f"{d.metadata['n_pages']} pages, {len(table_docs)} table(s)")
         else:
             print(f"  SKIP {pdf.name}: no extractable text (scanned? needs OCR)")
+        docs.extend(table_docs)
     return docs
 
 
