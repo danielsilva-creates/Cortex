@@ -1,0 +1,57 @@
+"""Ingest pipeline: parse -> chunk (512/50) -> embed (BGE on MPS) -> persist to ChromaDB.
+
+Run:  python -m ingest.build_index
+Re-run is idempotent: it resets the collection so re-ingest never double-counts.
+"""
+from __future__ import annotations
+import sys
+
+import chromadb
+import torch
+from llama_index.core import StorageContext, VectorStoreIndex, Settings
+from llama_index.core.node_parser import SentenceSplitter
+from llama_index.embeddings.huggingface import HuggingFaceEmbedding
+from llama_index.vector_stores.chroma import ChromaVectorStore
+
+import config
+from ingest.parse import parse_dir
+
+
+def _device() -> str:
+    if config.EMBED_DEVICE == "mps" and not torch.backends.mps.is_available():
+        print("  MPS unavailable -> falling back to cpu")
+        return "cpu"
+    return config.EMBED_DEVICE
+
+
+def build() -> None:
+    docs = parse_dir(config.RAW_DIR)
+    if not docs:
+        sys.exit(f"No parsable PDFs in {config.RAW_DIR}. Drop manuals there and retry.")
+
+    Settings.embed_model = HuggingFaceEmbedding(
+        model_name=config.EMBED_MODEL, device=_device()
+    )
+    Settings.node_parser = SentenceSplitter(
+        chunk_size=config.CHUNK_SIZE, chunk_overlap=config.CHUNK_OVERLAP
+    )
+
+    client = chromadb.PersistentClient(path=str(config.STORAGE_DIR))
+    # Reset for clean rebuild.
+    try:
+        client.delete_collection(config.CHROMA_COLLECTION)
+    except Exception:
+        pass
+    collection = client.create_collection(config.CHROMA_COLLECTION)
+
+    vector_store = ChromaVectorStore(chroma_collection=collection)
+    storage = StorageContext.from_defaults(vector_store=vector_store)
+
+    index = VectorStoreIndex.from_documents(docs, storage_context=storage, show_progress=True)
+    n = collection.count()
+    print(f"\nIndexed {len(docs)} doc(s) -> {n} chunks in '{config.CHROMA_COLLECTION}'.")
+    return index
+
+
+if __name__ == "__main__":
+    build()
