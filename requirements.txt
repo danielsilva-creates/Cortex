@@ -4,6 +4,7 @@ llama-index-vector-stores-chroma>=0.2
 llama-index-llms-anthropic>=0.3
 chromadb>=0.5
 pymupdf>=1.24
+pymupdf4llm>=1.24
 streamlit>=1.36
 python-dotenv>=1.0
 torch>=2.3
