@@ -15,6 +15,11 @@ from llama_index.vector_stores.chroma import ChromaVectorStore
 
 import config
 from ingest.parse import parse_dir
+from ingest.metadata import extract_metadata, _extractor_llm
+
+# Keep these out of the embedded text (filenames / bookkeeping add noise to vectors)
+# but retain them for metadata filtering and LLM citation context.
+_EMBED_EXCLUDE = ["source", "n_pages", "revision", "document_type"]
 
 
 def _device() -> str:
@@ -24,10 +29,27 @@ def _device() -> str:
     return config.EMBED_DEVICE
 
 
+def _enrich(docs) -> None:
+    """LLM-extract metadata per doc and merge into Document.metadata in place."""
+    if not config.METADATA_ENABLED:
+        print("  metadata extraction disabled (config.METADATA_ENABLED=False)")
+        return
+    print("Extracting metadata...")
+    llm = _extractor_llm()
+    for d in docs:
+        meta = extract_metadata(d.text, d.metadata.get("source", "?"), llm=llm)
+        d.metadata.update(meta)
+        d.excluded_embed_metadata_keys = _EMBED_EXCLUDE
+        print(f"  {meta['source']}: {meta['manufacturer']} / "
+              f"{meta['product_line']} / {meta['product_type']}")
+
+
 def build() -> None:
     docs = parse_dir(config.RAW_DIR)
     if not docs:
         sys.exit(f"No parsable PDFs in {config.RAW_DIR}. Drop manuals there and retry.")
+
+    _enrich(docs)
 
     Settings.embed_model = HuggingFaceEmbedding(
         model_name=config.EMBED_MODEL, device=_device()

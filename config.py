@@ -29,5 +29,11 @@ LLM_MODEL = "claude-sonnet-4-6"
 LLM_MAX_TOKENS = 1024
 LLM_TEMPERATURE = 0.0                   # deterministic, no creative drift
 
+# --- Metadata extraction (LLM, runs once per PDF at ingest) ---
+# Cheap/fast model — extraction is a bounded classification task, not synthesis.
+METADATA_LLM_MODEL = "claude-haiku-4-5-20251001"
+METADATA_MAX_CHARS = 4000               # header window fed to extractor (cover + intro)
+METADATA_ENABLED = True                 # toggle to skip extraction during fast rebuilds
+
 RAW_DIR.mkdir(parents=True, exist_ok=True)
 STORAGE_DIR.mkdir(parents=True, exist_ok=True)

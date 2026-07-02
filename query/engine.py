@@ -9,11 +9,20 @@ from functools import lru_cache
 import chromadb
 from llama_index.core import VectorStoreIndex, Settings
 from llama_index.core.postprocessor import SimilarityPostprocessor
+from llama_index.core.vector_stores import (
+    FilterCondition,
+    FilterOperator,
+    MetadataFilter,
+    MetadataFilters,
+)
 from llama_index.embeddings.huggingface import HuggingFaceEmbedding
 from llama_index.llms.anthropic import Anthropic
 from llama_index.vector_stores.chroma import ChromaVectorStore
 
 import config
+
+# Fields exposed as retrieval filters (must match keys written by ingest/metadata.py).
+FILTERABLE = ("manufacturer", "product_line", "product_type", "document_type")
 
 SYSTEM_PROMPT = (
     "You are a field-technician assistant for Cisco-Eagle material handling equipment. "
@@ -47,10 +56,45 @@ def _index() -> VectorStoreIndex:
     return VectorStoreIndex.from_vector_store(vector_store)
 
 
-def ask(question: str):
-    """Return (answer_text, source_nodes). source_nodes carry score + metadata."""
+def _build_filters(filters: dict | None) -> MetadataFilters | None:
+    """dict like {'manufacturer': 'Hytrol'} -> ANDed MetadataFilters. Skips empty,
+    None, and '(any)' sentinels. Returns None if nothing to filter on."""
+    if not filters:
+        return None
+    active = [
+        MetadataFilter(key=k, value=v, operator=FilterOperator.EQ)
+        for k, v in filters.items()
+        if v and v != "(any)"
+    ]
+    if not active:
+        return None
+    return MetadataFilters(filters=active, condition=FilterCondition.AND)
+
+
+def list_facets() -> dict[str, list[str]]:
+    """Distinct, non-'Unknown' values per filterable field, read straight from the
+    Chroma collection. Powers UI dropdowns. Returns empty lists if not yet indexed."""
+    facets: dict[str, set] = {k: set() for k in FILTERABLE}
+    try:
+        client = chromadb.PersistentClient(path=str(config.STORAGE_DIR))
+        col = client.get_collection(config.CHROMA_COLLECTION)
+        got = col.get(include=["metadatas"])
+    except Exception:
+        return {k: [] for k in FILTERABLE}
+    for md in got.get("metadatas") or []:
+        for k in FILTERABLE:
+            v = (md or {}).get(k)
+            if v and v != "Unknown":
+                facets[k].add(v)
+    return {k: sorted(v) for k, v in facets.items()}
+
+
+def ask(question: str, filters: dict | None = None):
+    """Return (answer_text, source_nodes). `filters` restricts retrieval by metadata,
+    e.g. {'manufacturer': 'Hytrol', 'product_line': 'AisleCop'}."""
     qe = _index().as_query_engine(
         similarity_top_k=config.TOP_K,
+        filters=_build_filters(filters),
         node_postprocessors=[SimilarityPostprocessor(similarity_cutoff=config.MIN_SCORE)],
     )
     resp = qe.query(question)
@@ -59,8 +103,22 @@ def ask(question: str):
 
 if __name__ == "__main__":
     import sys
-    q = " ".join(sys.argv[1:]) or "What is the rated voltage of the AisleCop safety gate?"
-    answer, sources = ask(q)
+    # Tokens like manufacturer=Hytrol become filters; everything else is the query.
+    # e.g.  python -m query.engine product_line=AisleCop what is the rated voltage
+    filters, words = {}, []
+    for tok in sys.argv[1:]:
+        k, sep, v = tok.partition("=")
+        if sep and k in FILTERABLE:
+            filters[k] = v
+        else:
+            words.append(tok)
+    q = " ".join(words) or "What is the rated voltage of the AisleCop safety gate?"
+    if filters:
+        print(f"(filters: {filters})")
+    answer, sources = ask(q, filters=filters or None)
     print(f"\nQ: {q}\n\nA: {answer}\n")
     for s in sources:
-        print(f"  [{s.score:.3f}] {s.node.metadata.get('source')}")
+        m = s.node.metadata
+        tag = " / ".join(v for v in (m.get("manufacturer"), m.get("product_line"),
+                                     m.get("product_type")) if v and v != "Unknown")
+        print(f"  [{s.score:.3f}] {m.get('source')}  ({tag or 'no metadata'})")
