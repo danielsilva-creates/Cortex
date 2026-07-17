@@ -56,4 +56,56 @@ streamlit run app.py
 ## Notes
 - Scanned PDFs (image-only) are skipped — add OCR (pytesseract/ocrmypdf) if needed.
 - `build_index.py` resets the collection on every run (idempotent rebuild).
+
+## Local Deployment
+
+Runs the query API (`api.py`, FastAPI) in Docker on a dedicated Mac Mini so other
+machines on the local network can query Cortex over HTTP. The Streamlit UI (`app.py`)
+and ingestion (`ingest/build_index.py`) still run natively on the host — see
+[docs/LOCAL_NETWORK_SETUP.md](docs/LOCAL_NETWORK_SETUP.md) for network access details.
+
+### Prerequisites
+- Docker Desktop for Mac
+- Python 3.11 (for running `scripts/reindex.sh` / ingestion natively, using Apple
+  Silicon MPS acceleration)
+- A `.env` file populated from `.env.example` (`ANTHROPIC_API_KEY`, `API_KEY`)
+
+### First-time setup
+
+```bash
+git clone <repo-url> && cd Cortex
+cp .env.example .env        # fill in ANTHROPIC_API_KEY and API_KEY
+docker compose up -d        # builds and starts cortex-api on port 8000
+scripts/reindex.sh data/raw # or point it at any directory of PDFs
+```
+
+### Check that everything is running
+
+```bash
+scripts/network_info.sh          # local IP, container status, health check
+curl http://localhost:8000/health
+```
+
+### Stop / restart
+
+```bash
+docker compose down
+docker compose restart
+```
+
+### View logs
+
+```bash
+docker compose logs -f cortex-api
+```
+
+### Auto-start on boot
+
+Register the launchd agent so `docker compose up -d` runs automatically on login:
+
+```bash
+cp scripts/com.cortex.server.plist ~/Library/LaunchAgents/com.cortex.server.plist
+# edit the paths inside to match this machine, then:
+mkdir -p ~/Library/Logs/cortex
+launchctl load ~/Library/LaunchAgents/com.cortex.server.plist
 ```
