@@ -1,0 +1,52 @@
+"""Admin page: upload manuals into data/raw/ and trigger a re-index.
+
+Shells out to `python -m ingest.build_index` (same entrypoint as scripts/reindex.sh)
+so the long-running embed/index job doesn't block Streamlit's single-threaded rerun loop.
+"""
+import subprocess
+import sys
+
+import streamlit as st
+
+import config
+import query.engine as engine
+
+st.set_page_config(page_title="Admin - Cisco-Eagle Manual RAG", layout="wide")
+st.title("Admin: Manage Indexed Manuals")
+
+st.markdown("### Upload manuals")
+uploads = st.file_uploader("Add PDFs to data/raw/", accept_multiple_files=True, type="pdf")
+if uploads:
+    for f in uploads:
+        (config.RAW_DIR / f.name).write_bytes(f.getvalue())
+    st.success(f"Saved {len(uploads)} file(s) to {config.RAW_DIR}")
+
+st.markdown("### Currently indexed")
+sources = engine.list_sources()
+if sources:
+    for s in sources:
+        st.write(f"- {s}")
+else:
+    st.info("Nothing indexed yet.")
+
+st.markdown("### Rebuild index")
+if st.button("Rebuild index"):
+    with st.status("Running ingestion pipeline...", expanded=True) as status:
+        proc = subprocess.Popen(
+            [sys.executable, "-u", "-m", "ingest.build_index"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+        )
+        lines = []
+        for line in proc.stdout:
+            lines.append(line.rstrip())
+            st.code("\n".join(lines))
+        proc.wait()
+
+        if proc.returncode == 0:
+            engine._index.cache_clear()
+            status.update(label="Rebuild complete.", state="complete")
+        else:
+            status.update(label="Rebuild failed.", state="error")
