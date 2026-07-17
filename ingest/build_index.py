@@ -73,7 +73,7 @@ def _docs_to_nodes(docs):
 def build() -> None:
     docs = parse_dir(config.RAW_DIR)
     if not docs:
-        sys.exit(f"No parsable PDFs in {config.RAW_DIR}. Drop manuals there and retry.")
+        raise RuntimeError(f"No parsable PDFs in {config.RAW_DIR}. Drop manuals there and retry.")
 
     _enrich(docs)
 
@@ -101,4 +101,7 @@ def build() -> None:
 
 
 if __name__ == "__main__":
-    build()
+    try:
+        build()
+    except RuntimeError as e:
+        sys.exit(str(e))

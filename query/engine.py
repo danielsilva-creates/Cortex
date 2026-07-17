@@ -21,8 +21,9 @@ from llama_index.vector_stores.chroma import ChromaVectorStore
 
 import config
 
-# Fields exposed as retrieval filters (must match keys written by ingest/metadata.py).
-FILTERABLE = ("manufacturer", "product_line", "product_type", "document_type")
+# Fields exposed as retrieval filters (must match keys written by ingest/metadata.py,
+# except "source" which is written by ingest/parse.py for every chunk).
+FILTERABLE = ("manufacturer", "product_line", "product_type", "document_type", "source")
 
 SYSTEM_PROMPT = (
     "You are a field-technician assistant for Cisco-Eagle material handling equipment. "
@@ -89,6 +90,23 @@ def list_facets() -> dict[str, list[str]]:
     return {k: sorted(v) for k, v in facets.items()}
 
 
+def list_sources() -> list[str]:
+    """Distinct source filenames currently indexed, read straight from the Chroma
+    collection. Powers the admin page's "what's indexed" list."""
+    sources: set = set()
+    try:
+        client = chromadb.PersistentClient(path=str(config.STORAGE_DIR))
+        col = client.get_collection(config.CHROMA_COLLECTION)
+        got = col.get(include=["metadatas"])
+    except Exception:
+        return []
+    for md in got.get("metadatas") or []:
+        v = (md or {}).get("source")
+        if v:
+            sources.add(v)
+    return sorted(sources)
+
+
 def ask(question: str, filters: dict | None = None):
     """Return (answer_text, source_nodes). `filters` restricts retrieval by metadata,
     e.g. {'manufacturer': 'Hytrol', 'product_line': 'AisleCop'}."""
@@ -99,6 +117,19 @@ def ask(question: str, filters: dict | None = None):
     )
     resp = qe.query(question)
     return str(resp), resp.source_nodes
+
+
+def ask_stream(question: str, filters: dict | None = None):
+    """Streaming counterpart to ask(). Return (response_gen, source_nodes): source_nodes
+    are available immediately, response_gen yields answer text incrementally."""
+    qe = _index().as_query_engine(
+        similarity_top_k=config.TOP_K,
+        filters=_build_filters(filters),
+        node_postprocessors=[SimilarityPostprocessor(similarity_cutoff=config.MIN_SCORE)],
+        streaming=True,
+    )
+    resp = qe.query(question)
+    return resp.response_gen, resp.source_nodes
 
 
 if __name__ == "__main__":
