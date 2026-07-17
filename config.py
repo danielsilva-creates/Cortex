@@ -35,5 +35,9 @@ METADATA_LLM_MODEL = "claude-haiku-4-5-20251001"
 METADATA_MAX_CHARS = 4000               # header window fed to extractor (cover + intro)
 METADATA_ENABLED = True                 # toggle to skip extraction during fast rebuilds
 
+# --- Admin UI ---
+# Gates pages/1_Admin.py. Unset = admin page is locked entirely (fail closed).
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD")
+
 RAW_DIR.mkdir(parents=True, exist_ok=True)
 STORAGE_DIR.mkdir(parents=True, exist_ok=True)

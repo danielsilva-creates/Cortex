@@ -3,6 +3,7 @@
 Shells out to `python -m ingest.build_index` (same entrypoint as scripts/reindex.sh)
 so the long-running embed/index job doesn't block Streamlit's single-threaded rerun loop.
 """
+import hmac
 import subprocess
 import sys
 
@@ -13,6 +14,21 @@ import query.engine as engine
 
 st.set_page_config(page_title="Admin - Cisco-Eagle Manual RAG", layout="wide")
 st.title("Admin: Manage Indexed Manuals")
+
+if not config.ADMIN_PASSWORD:
+    st.error("Admin page is locked: set ADMIN_PASSWORD in .env to enable access.")
+    st.stop()
+
+st.session_state.setdefault("admin_authenticated", False)
+if not st.session_state.admin_authenticated:
+    pw = st.text_input("Password", type="password")
+    if st.button("Log in"):
+        if hmac.compare_digest(pw, config.ADMIN_PASSWORD):
+            st.session_state.admin_authenticated = True
+            st.rerun()
+        else:
+            st.error("Incorrect password.")
+    st.stop()
 
 st.markdown("### Upload manuals")
 uploads = st.file_uploader("Add PDFs to data/raw/", accept_multiple_files=True, type="pdf")
