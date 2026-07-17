@@ -46,10 +46,17 @@ else:
     st.info("Nothing indexed yet.")
 
 st.markdown("### Rebuild index")
-if st.button("Rebuild index"):
+full_rebuild = st.checkbox(
+    "Full rebuild (required after changing embedding model or chunk size in config.py)"
+)
+label = "Rebuild index (full)" if full_rebuild else "Sync index (incremental)"
+if st.button(label):
+    cmd = [sys.executable, "-u", "-m", "ingest.build_index"]
+    if full_rebuild:
+        cmd.append("--full")
     with st.status("Running ingestion pipeline...", expanded=True) as status:
         proc = subprocess.Popen(
-            [sys.executable, "-u", "-m", "ingest.build_index"],
+            cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -63,6 +70,8 @@ if st.button("Rebuild index"):
 
         if proc.returncode == 0:
             engine._index.cache_clear()
-            status.update(label="Rebuild complete.", state="complete")
+            status.update(label="Sync complete." if not full_rebuild else "Rebuild complete.",
+                          state="complete")
         else:
-            status.update(label="Rebuild failed.", state="error")
+            status.update(label="Sync failed." if not full_rebuild else "Rebuild failed.",
+                          state="error")

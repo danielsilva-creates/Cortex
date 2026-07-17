@@ -9,6 +9,7 @@ Strategy:
   3. Image caption fragments (<!-- picture text --> blocks) are removed as noise.
 """
 from __future__ import annotations
+import hashlib
 import re
 from pathlib import Path
 
@@ -29,6 +30,20 @@ def _clean(md: str) -> str:
     return md.strip()
 
 
+def file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def scan_raw_dir(raw_dir: Path) -> dict[str, str]:
+    """Cheap {filename: content_hash} for every PDF in raw_dir, no parsing —
+    used to diff against the indexed catalog before doing any expensive work."""
+    return {pdf.name: file_sha256(pdf) for pdf in sorted(raw_dir.glob("*.pdf"))}
+
+
 def parse_pdf(path: Path) -> Document | None:
     """Return a layout-aware Markdown Document, or None if the PDF yields no text."""
     md = pymupdf4llm.to_markdown(
@@ -47,13 +62,13 @@ def parse_pdf(path: Path) -> Document | None:
 
     return Document(
         text=md,
-        metadata={"source": path.name, "n_pages": n_pages},
+        metadata={"source": path.name, "n_pages": n_pages, "content_hash": file_sha256(path)},
     )
 
 
-def parse_dir(raw_dir: Path) -> list[Document]:
+def parse_files(paths: list[Path]) -> list[Document]:
     docs = []
-    for pdf in sorted(raw_dir.glob("*.pdf")):
+    for pdf in paths:
         d = parse_pdf(pdf)
         if d:
             docs.append(d)
@@ -61,6 +76,10 @@ def parse_dir(raw_dir: Path) -> list[Document]:
         else:
             print(f"  SKIP {pdf.name}: no extractable text (scanned? needs OCR)")
     return docs
+
+
+def parse_dir(raw_dir: Path) -> list[Document]:
+    return parse_files(sorted(raw_dir.glob("*.pdf")))
 
 
 if __name__ == "__main__":
