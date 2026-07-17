@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Before installing on the Mac Mini:
+  1. Copy this file to ~/Library/LaunchAgents/com.cortex.server.plist
+  2. Edit every /Users/danielsilva/Claude/Projects/Cortex path below to match
+     wherever this repo actually lives on that machine.
+  3. Register it:
+       mkdir -p ~/Library/Logs/cortex
+       launchctl load ~/Library/LaunchAgents/com.cortex.server.plist
+  4. To stop/unload:
+       launchctl unload ~/Library/LaunchAgents/com.cortex.server.plist
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.cortex.server</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>/Users/danielsilva/Claude/Projects/Cortex/scripts/start.sh</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/danielsilva/Claude/Projects/Cortex</string>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>StandardOutPath</key>
+    <string>/Users/danielsilva/Library/Logs/cortex/output.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>/Users/danielsilva/Library/Logs/cortex/error.log</string>
+</dict>
+</plist>
